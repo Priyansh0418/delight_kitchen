@@ -285,10 +285,10 @@ alter publication supabase_realtime add table public.orders;
 
 insert into public.tiffin_packages (name, description, price_full, price_half, type, is_active)
 values
-  ('Veg Full',                 'Complete vegetarian meal',         3000.00, 2000.00, 'veg',     true),
-  ('Veg Half',                 'Light vegetarian meal',            2000.00, 2000.00, 'veg',     true),
-  ('Non-Veg Full',             'Complete non-vegetarian meal',     3200.00, 2200.00, 'non_veg', true),
-  ('Non-Veg Half',             'Light non-vegetarian meal',        2200.00, 2200.00, 'non_veg', true),
+  ('Full Veg',                 'Complete vegetarian meal plan',     3200.00, 2500.00, 'veg',     true),
+  ('Half Veg',                 'Light vegetarian meal plan',        2500.00, 2000.00, 'veg',     true),
+  ('Full Non-Veg',             'Complete non-vegetarian meal plan', 3200.00, 2500.00, 'non_veg', true),
+  ('Half Non-Veg',             'Light non-vegetarian meal plan',    2500.00, 2000.00, 'non_veg', true),
   ('Customised Premium Tiffin','Custom premium meal plan',         6000.00, 6000.00, 'veg',     true);
 
 -- ==========================================

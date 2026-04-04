@@ -79,6 +79,16 @@ class UserRepository {
     return List<Map<String, dynamic>>.from(response);
   }
 
+  /// Mark all unread notifications as read for a given user.
+  /// Returns the list of updated notifications so the stream picks up changes.
+  Future<void> markAllNotificationsAsRead(String userId) async {
+    await _client
+        .from('app_notifications')
+        .update({'is_read': true})
+        .eq('user_id', userId)
+        .eq('is_read', false);
+  }
+
   // For Admin: Get all users with their active subscription
   Future<List<Map<String, dynamic>>> getAllUsersWithSubscriptions() async {
     final response = await _client

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart'; // For Clipboard
 import '../../../../data/providers/providers.dart';
-import '../../../../data/models/order.dart';
 
 class DeliveryListPage extends ConsumerStatefulWidget {
   const DeliveryListPage({super.key});
@@ -42,10 +41,10 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
           ),
         ],
       ),
-      body: FutureBuilder<List<Order>>(
-        future: ref
+      body: StreamBuilder<List<Map<String, dynamic>>>(
+        stream: ref
             .read(orderRepositoryProvider)
-            .getOrdersByDate(_selectedDate),
+            .getDeliveryListStream(_selectedDate),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -55,9 +54,9 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
             return Center(child: Text("Error: ${snapshot.error}"));
           }
 
-          final orders = snapshot.data ?? [];
+          final deliveries = snapshot.data ?? [];
 
-          if (orders.isEmpty) {
+          if (deliveries.isEmpty) {
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -79,10 +78,10 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
 
           return ListView.builder(
             padding: const EdgeInsets.all(16),
-            itemCount: orders.length,
+            itemCount: deliveries.length,
             itemBuilder: (context, index) {
-              final order = orders[index];
-              return _buildDeliveryCard(order);
+              final delivery = deliveries[index];
+              return _buildDeliveryCard(delivery);
             },
           );
         },
@@ -90,10 +89,17 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
     );
   }
 
-  Widget _buildDeliveryCard(Order order) {
+  Widget _buildDeliveryCard(Map<String, dynamic> delivery) {
+    final type = delivery['item_type'] as String? ?? 'veg';
+    final session = delivery['session'] as String?;
+    final userName = delivery['user_name'] as String? ?? 'Unknown User';
+    final userAddress = delivery['user_address'] as String? ?? 'Address Not Provided';
+    final userPhone = delivery['user_phone'] as String? ?? 'No Phone';
+    final status = delivery['status'] as String? ?? 'pending';
+
     Color typeColor = Colors.green;
-    if (order.type == 'non_veg') typeColor = Colors.red;
-    if ((order.type ?? '').toLowerCase().contains('custom')) {
+    if (type == 'non_veg') typeColor = Colors.red;
+    if (type.toLowerCase().contains('custom')) {
       typeColor = Colors.purple;
     }
 
@@ -116,7 +122,7 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    order.userAddress ?? "Address Not Provided",
+                    userAddress,
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 16,
@@ -134,7 +140,7 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
                     border: Border.all(color: typeColor.withValues(alpha: 0.5)),
                   ),
                   child: Text(
-                    (order.type ?? 'Veg').toUpperCase(),
+                    type.toUpperCase(),
                     style: TextStyle(
                       color: typeColor,
                       fontWeight: FontWeight.bold,
@@ -142,7 +148,7 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
                     ),
                   ),
                 ),
-                if (order.session != null && order.session != 'full') ...[
+                if (session != null && session != 'full') ...[
                   const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -155,7 +161,7 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
                       border: Border.all(color: Colors.blue.withValues(alpha: 0.5)),
                     ),
                     child: Text(
-                      order.session!.toUpperCase(),
+                      session.toUpperCase(),
                       style: const TextStyle(
                         color: Colors.blue,
                         fontWeight: FontWeight.bold,
@@ -171,22 +177,22 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
               children: [
                 Icon(Icons.person_outline, color: Colors.grey[600], size: 18),
                 const SizedBox(width: 8),
-                Text(order.userName ?? "Unknown User"),
+                Text(userName),
                 const SizedBox(width: 16),
                 Icon(Icons.phone_outlined, color: Colors.grey[600], size: 18),
                 const SizedBox(width: 8),
-                Text(order.userPhone ?? "No Phone"),
+                Text(userPhone),
               ],
             ),
             const SizedBox(height: 8),
             Row(
               children: [
-                if (order.status == 'delivered')
+                if (status == 'delivered')
                   const Chip(
                     label: Text("Delivered"),
                     backgroundColor: Colors.greenAccent,
                   ),
-                if (order.status == 'pending')
+                if (status == 'pending')
                   const Chip(
                     label: Text("Pending"),
                     backgroundColor: Colors.orangeAccent,
@@ -205,20 +211,45 @@ class _DeliveryListPageState extends ConsumerState<DeliveryListPage> {
 
   Future<void> _copyToClipboard(WidgetRef ref) async {
     try {
-      final orders = await ref
-          .read(orderRepositoryProvider)
-          .getOrdersByDate(_selectedDate);
-      if (orders.isEmpty) return;
+      // Use stream's current data by fetching once
+      final dateStr =
+          "${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}";
+      
+      final response = await ref
+          .read(supabaseClientProvider)
+          .from('orders')
+          .select('*, profiles(full_name, address, phone), subscriptions(status)')
+          .eq('date', dateStr)
+          .eq('status', 'pending');
+
+      if (response.isEmpty) return;
+
+      // Filter to only active subscription orders
+      final orders = (response as List).where((o) {
+        final sub = o['subscriptions'];
+        return sub == null || sub['status'] == 'active';
+      }).toList();
+
+      // Deduplicate: group by user_id, keep the latest per user per session
+      final Map<String, Map<String, dynamic>> userSessionMap = {};
+      for (var o in orders) {
+        final key = '${o['user_id']}_${o['session']}';
+        userSessionMap[key] = o;
+      }
 
       StringBuffer sb = StringBuffer();
       sb.writeln("📅 Delivery List for ${_formatDate(_selectedDate)}");
       sb.writeln("-----------------------------------");
 
-      for (var o in orders) {
-        sb.writeln("📍 ${o.userAddress ?? 'No Address'}");
-        sb.writeln("👤 ${o.userName} (${o.userPhone})");
-        final sessionStr = (o.session != null && o.session != 'full') ? " [${o.session?.toUpperCase()}]" : "";
-        sb.writeln("🍱 ${o.type?.toUpperCase()}$sessionStr");
+      for (var o in userSessionMap.values) {
+        final profile = o['profiles'];
+        final name = profile?['full_name'] ?? 'Unknown';
+        final address = profile?['address'] ?? 'No Address';
+        final phone = profile?['phone'] ?? 'No Phone';
+        final sessionStr = (o['session'] != null && o['session'] != 'full') ? " [${(o['session'] as String).toUpperCase()}]" : "";
+        sb.writeln("📍 $address");
+        sb.writeln("👤 $name ($phone)");
+        sb.writeln("🍱 ${(o['item_type'] as String?)?.toUpperCase() ?? 'VEG'}$sessionStr");
         sb.writeln("-----------------------------------");
       }
 

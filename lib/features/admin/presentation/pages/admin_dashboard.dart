@@ -17,6 +17,9 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
   
   // Local state to hide processed leaves instantly
   final Set<String> _processedLeaves = {};
+  
+  // Local state to hide notified subscription alerts instantly
+  final Set<String> _notifiedAlerts = {};
 
   @override
   void initState() {
@@ -372,7 +375,10 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: LinearProgressIndicator());
                 }
-                final alerts = snapshot.data ?? [];
+                // Filter out already-notified alerts
+                final alerts = (snapshot.data ?? []).where((a) =>
+                  !_notifiedAlerts.contains(a['id'])
+                ).toList();
 
                 if (alerts.isEmpty) {
                   return Container(
@@ -408,6 +414,7 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
                       "Ends in ${daysLeft < 0 ? 0 : daysLeft} days.",
                       Icons.warning_amber_rounded,
                       Colors.red,
+                      onNotify: () => _notifyUserExpiry(alert),
                     );
                   }).toList(),
                 );
@@ -642,8 +649,9 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
     String title,
     String subtitle,
     IconData icon,
-    Color color,
-  ) {
+    Color color, {
+    VoidCallback? onNotify,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
@@ -678,10 +686,53 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
               ],
             ),
           ),
-          TextButton(onPressed: () {}, child: const Text("Notify")),
+          TextButton(
+            onPressed: onNotify,
+            child: const Text("Notify"),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _notifyUserExpiry(Map<String, dynamic> alert) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final userId = alert['user_id'] as String?;
+    final subId = alert['id'] as String?;
+    final profile = alert['profiles'] ?? {};
+    final name = profile['full_name'] ?? 'User';
+    final endDateStr = alert['end_date'] as String;
+    final endDate = DateTime.parse(endDateStr);
+    final daysLeft = endDate.difference(DateTime.now()).inDays + 1;
+
+    if (userId == null || subId == null) return;
+
+    // Immediately hide the card from UI
+    setState(() { _notifiedAlerts.add(subId); });
+
+    try {
+      // Send notification to the user
+      await ref.read(supabaseClientProvider).from('app_notifications').insert({
+        'user_id': userId,
+        'title': 'Subscription Expiring Soon',
+        'message': 'Hi $name, your plan expires in ${daysLeft < 0 ? 0 : daysLeft} day${daysLeft == 1 ? '' : 's'}. Please renew to continue uninterrupted service.',
+        'is_read': false,
+        'type': 'system',
+      });
+
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text("Notification sent to $name!"),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      // Revert the UI dismissal on error
+      if (mounted) setState(() { _notifiedAlerts.remove(subId); });
+      messenger.showSnackBar(
+        SnackBar(content: Text("Error sending notification: $e"), backgroundColor: Colors.red),
+      );
+    }
   }
 
   Widget _buildToggleBtn(String label, bool isSelected, VoidCallback onTap) {

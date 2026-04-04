@@ -61,6 +61,74 @@ class OrderRepository {
         });
   }
 
+  // [NEW] Real-time delivery list stream with profile data & deduplication
+  Stream<List<Map<String, dynamic>>> getDeliveryListStream(DateTime date) {
+    final dateStr =
+        "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+
+    return _client
+        .from('orders')
+        .stream(primaryKey: ['id'])
+        .eq('date', dateStr)
+        .asyncMap((orders) async {
+          final enriched = <Map<String, dynamic>>[];
+
+          // Deduplicate: track user_id + session to avoid duplicates from multiple subscriptions
+          final seen = <String>{};
+
+          for (var order in orders) {
+            final userId = order['user_id'] as String?;
+            final session = order['session'] as String? ?? 'morning';
+            if (userId == null) continue;
+
+            final key = '${userId}_$session';
+
+            // Skip if we already have an order for this user+session
+            if (seen.contains(key)) continue;
+
+            // Check subscription status
+            if (order['subscription_id'] != null) {
+              try {
+                final sub = await _client
+                    .from('subscriptions')
+                    .select('status')
+                    .eq('id', order['subscription_id'])
+                    .maybeSingle();
+                if (sub != null && sub['status'] != 'active') {
+                  continue; // Skip orders from non-active subscriptions
+                }
+              } catch (_) {}
+            }
+
+            // Fetch profile data
+            String? userName;
+            String? userAddress;
+            String? userPhone;
+            try {
+              final profile = await _client
+                  .from('profiles')
+                  .select('full_name, address, phone')
+                  .eq('id', userId)
+                  .maybeSingle();
+              if (profile != null) {
+                userName = profile['full_name'];
+                userAddress = profile['address'];
+                userPhone = profile['phone'];
+              }
+            } catch (_) {}
+
+            seen.add(key);
+            enriched.add({
+              ...order,
+              'user_name': userName ?? 'Unknown',
+              'user_address': userAddress ?? 'No Address',
+              'user_phone': userPhone ?? 'No Phone',
+            });
+          }
+          return enriched;
+        });
+  }
+
   // Core Logic: Generate Orders for "Tomorrow" based on active subscriptions
   Future<int> generateDailyOrders(DateTime targetDate) async {
     final targetDateStr =
@@ -141,8 +209,8 @@ class OrderRepository {
             'cost': 0,
           });
           ordersCreated++;
-        } catch (_) {
-          // Already exists - skip silently
+        } catch (e) {
+          print("Error creating morning order: $e");
         }
       }
 
@@ -162,7 +230,7 @@ class OrderRepository {
           });
           ordersCreated++;
         } catch (_) {
-          // Already exists - skip silently
+          // Already exists or skipping silently
         }
       }
     }

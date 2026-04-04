@@ -330,11 +330,16 @@ class CustomerHomePage extends ConsumerWidget {
                         cardColor = Colors.purple;
                       }
 
+                      // Show price range for regular plans, single price for premium
+                      final priceText = plan.priceHalf == plan.priceFull
+                          ? "₹${plan.priceFull.toStringAsFixed(0)}/mo"
+                          : "₹${plan.priceHalf.toStringAsFixed(0)}-${plan.priceFull.toStringAsFixed(0)}/mo";
+
                       return _buildPlanCard(
                         context,
                         plan.name,
                         plan.description ?? "Delicious monthly plan",
-                        "₹${plan.priceFull.toStringAsFixed(0)}/mo",
+                        priceText,
                         cardColor,
                         () => _showSubscriptionDialog(context, ref, plan),
                       );
@@ -406,7 +411,13 @@ class CustomerHomePage extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("Price: ₹${plan.priceFull.toStringAsFixed(0)} per month", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+            if (plan.priceFull == plan.priceHalf)
+              Text("Price: ₹${plan.priceFull.toStringAsFixed(0)} per month", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18))
+            else ...[
+              Text("Full: ₹${plan.priceFull.toStringAsFixed(0)} / month", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 4),
+              Text("Half: ₹${plan.priceHalf.toStringAsFixed(0)} / month", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.grey)),
+            ],
             const SizedBox(height: 12),
             Text(plan.description ?? ''),
             const SizedBox(height: 16),
@@ -612,12 +623,8 @@ class CustomerHomePage extends ConsumerWidget {
   }
 
   void _showNotificationsDialog(BuildContext context, WidgetRef ref, String userId) {
-    // Mark ALL notifications as read immediately when dialog opens
-    ref.read(supabaseClientProvider)
-        .from('app_notifications')
-        .update({'is_read': true})
-        .eq('user_id', userId)
-        .eq('is_read', false);
+    // Mark ALL unread notifications as read immediately when dialog opens
+    _markNotificationsAsRead(ref, userId);
 
     showDialog(
       context: context,
@@ -626,47 +633,49 @@ class CustomerHomePage extends ConsumerWidget {
         content: SizedBox(
            width: double.maxFinite,
            height: 400,
-           child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: ref.read(supabaseClientProvider)
-                .from('app_notifications')
-                .stream(primaryKey: ['id'])
-                .eq('user_id', userId)
-                .order('created_at', ascending: false),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final notifications = snapshot.data ?? [];
-              
-              if (notifications.isEmpty) {
-                return const Center(child: Text("No notifications yet"));
-              }
+           child: Consumer(
+             builder: (context, ref, child) {
+               final notifAsync = ref.watch(userNotificationsStreamProvider);
+               return notifAsync.when(
+                 data: (notifications) {
+                   if (notifications.isEmpty) {
+                     return const Center(child: Text("No notifications yet"));
+                   }
 
-              return ListView.builder(
-                itemCount: notifications.length,
-                itemBuilder: (context, index) {
-                  final notif = notifications[index];
-                  final isRead = notif['is_read'] == true;
-                  
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.notifications,
-                      color: isRead ? Colors.grey : Colors.orange,
-                    ),
-                    title: Text(
-                      notif['title'] ?? 'Alert',
-                      style: TextStyle(
-                        fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
-                      ),
-                    ),
-                    subtitle: Text(notif['message'] ?? ''),
-                    tileColor: isRead ? null : Colors.orange.shade50,
-                  );
-                },
-              );
-            },
-          ),
+                   // Mark any NEW unread notifications that arrived while dialog is open
+                   final hasUnread = notifications.any((n) => n['is_read'] == false);
+                   if (hasUnread) {
+                     // Schedule mark-as-read for next frame to avoid build-time side effects
+                     Future.microtask(() => _markNotificationsAsRead(ref, userId));
+                   }
+
+                   return ListView.builder(
+                     itemCount: notifications.length,
+                     itemBuilder: (context, index) {
+                       final notif = notifications[index];
+                       // All will appear as read since we mark them immediately
+                       return ListTile(
+                         contentPadding: EdgeInsets.zero,
+                         leading: const Icon(
+                           Icons.notifications,
+                           color: Colors.grey,
+                         ),
+                         title: Text(
+                           notif['title'] ?? 'Alert',
+                           style: const TextStyle(
+                             fontWeight: FontWeight.normal,
+                           ),
+                         ),
+                         subtitle: Text(notif['message'] ?? ''),
+                       );
+                     },
+                   );
+                 },
+                 loading: () => const Center(child: CircularProgressIndicator()),
+                 error: (err, stack) => Center(child: Text('Error: $err')),
+               );
+             },
+           ),
         ),
         actions: [
           TextButton(
@@ -676,5 +685,10 @@ class CustomerHomePage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// Properly awaits the mark-as-read DB call via the repository.
+  void _markNotificationsAsRead(WidgetRef ref, String userId) {
+    ref.read(userRepositoryProvider).markAllNotificationsAsRead(userId);
   }
 }

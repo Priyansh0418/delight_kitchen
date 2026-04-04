@@ -444,87 +444,249 @@ class _UserManagementPageState extends ConsumerState<UserManagementPage> {
   }
 
   void _showStartSubscriptionDialog(String userId, String userName) {
-    String? selectedPackageId;
+    // Plan category: 'veg', 'non_veg', 'customised'
+    String selectedCategory = 'veg';
+    // Quantity: 'full' or 'half'
+    String selectedQuantity = 'full';
+    // Price (will be set by slider)
+    double selectedPrice = 2500;
+    
     DateTime startDate = DateTime.now();
     DateTime endDate = DateTime.now().add(const Duration(days: 30));
 
+    // Price ranges
+    double getMinPrice(String qty) => qty == 'half' ? 2000 : 2500;
+    double getMaxPrice(String qty) => qty == 'half' ? 2500 : 3200;
+    
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: Text("Start Plan for $userName"),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text("Select Package:"),
-                const SizedBox(height: 8),
-                FutureBuilder(
-                  future: ref.read(tiffinRepositoryProvider).getActiveTiffinPackages(),
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasData) return const CircularProgressIndicator();
-                    final packages = snapshot.data as List<TiffinPackage>;
-                    if (selectedPackageId == null && packages.isNotEmpty) {
-                      selectedPackageId = packages.first.id;
-                    }
-                    return DropdownButtonFormField<String>(
-                      value: selectedPackageId,
+        builder: (ctx, setS) {
+          final isCustomised = selectedCategory == 'customised';
+          final minPrice = getMinPrice(selectedQuantity);
+          final maxPrice = getMaxPrice(selectedQuantity);
+          
+          // Clamp price when switching quantity
+          if (!isCustomised && selectedPrice < minPrice) selectedPrice = minPrice;
+          if (!isCustomised && selectedPrice > maxPrice) selectedPrice = maxPrice;
+          
+          // For customised, price is fixed at 6000
+          final displayPrice = isCustomised ? 6000.0 : selectedPrice;
+          
+          return AlertDialog(
+            title: Text("Start Plan for $userName"),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // === Category Selection ===
+                    const Text("Select Plan:", style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text("🥬 Veg"),
+                          selected: selectedCategory == 'veg',
+                          selectedColor: Colors.green.shade100,
+                          onSelected: (_) => setS(() {
+                            selectedCategory = 'veg';
+                            selectedPrice = getMinPrice(selectedQuantity);
+                          }),
+                        ),
+                        ChoiceChip(
+                          label: const Text("🍗 Non-Veg"),
+                          selected: selectedCategory == 'non_veg',
+                          selectedColor: Colors.red.shade100,
+                          onSelected: (_) => setS(() {
+                            selectedCategory = 'non_veg';
+                            selectedPrice = getMinPrice(selectedQuantity);
+                          }),
+                        ),
+                        ChoiceChip(
+                          label: const Text("⭐ Customised"),
+                          selected: selectedCategory == 'customised',
+                          selectedColor: Colors.purple.shade100,
+                          onSelected: (_) => setS(() {
+                            selectedCategory = 'customised';
+                            selectedPrice = 6000;
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // === Full/Half Selection (only for veg/non-veg) ===
+                    if (!isCustomised) ...[
+                      const Text("Select Quantity:", style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: RadioListTile<String>(
+                              title: const Text("Full", style: TextStyle(fontSize: 14)),
+                              subtitle: const Text("₹2500-3200", style: TextStyle(fontSize: 11)),
+                              value: 'full',
+                              groupValue: selectedQuantity,
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              onChanged: (val) => setS(() {
+                                selectedQuantity = val!;
+                                selectedPrice = getMinPrice(val);
+                              }),
+                            ),
+                          ),
+                          Expanded(
+                            child: RadioListTile<String>(
+                              title: const Text("Half", style: TextStyle(fontSize: 14)),
+                              subtitle: const Text("₹2000-2500", style: TextStyle(fontSize: 11)),
+                              value: 'half',
+                              groupValue: selectedQuantity,
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              onChanged: (val) => setS(() {
+                                selectedQuantity = val!;
+                                selectedPrice = getMinPrice(val);
+                              }),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // === Price Slider ===
+                      const Text("Set Price:", style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text("₹${minPrice.toInt()}", style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                          Text(
+                            "₹${selectedPrice.toInt()}",
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.deepOrange,
+                            ),
+                          ),
+                          Text("₹${maxPrice.toInt()}", style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                        ],
+                      ),
+                      Slider(
+                        value: selectedPrice,
+                        min: minPrice,
+                        max: maxPrice,
+                        divisions: ((maxPrice - minPrice) / 100).round(),
+                        label: "₹${selectedPrice.toInt()}",
+                        onChanged: (val) => setS(() => selectedPrice = val),
+                      ),
+                    ] else ...[
+                      // Customised plan price display
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.purple.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.stars, color: Colors.purple),
+                            SizedBox(width: 8),
+                            Text("Premium Plan - ₹6000/month", style: TextStyle(fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+
+                    // === Duration ===
+                    const Text("Duration (Days):", style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    TextFormField(
+                      initialValue: "30",
+                      keyboardType: TextInputType.number,
                       decoration: const InputDecoration(border: OutlineInputBorder()),
-                      items: packages.map((p) {
-                        return DropdownMenuItem(value: p.id, child: Text("${p.name} (${p.type})"));
-                      }).toList(),
-                      onChanged: (val) => setS(() => selectedPackageId = val),
+                      onChanged: (val) {
+                        final d = int.tryParse(val) ?? 30;
+                        setS(() => endDate = startDate.add(Duration(days: d)));
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "End Date: ${endDate.toString().split(' ')[0]}",
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 12),
+                    
+                    // Summary
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.blue.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text("Summary", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          const SizedBox(height: 4),
+                          Text("Plan: ${selectedCategory == 'veg' ? 'Veg' : selectedCategory == 'non_veg' ? 'Non-Veg' : 'Customised Premium'}", style: const TextStyle(fontSize: 12)),
+                          if (!isCustomised)
+                            Text("Quantity: ${selectedQuantity == 'full' ? 'Full' : 'Half'}", style: const TextStyle(fontSize: 12)),
+                          Text("Price: ₹${displayPrice.toInt()}/month", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+              FilledButton(
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Navigator.pop(ctx);
+                  try {
+                    // Find matching tiffin package from DB to link, or use the first matching type
+                    final pkgs = await ref.read(tiffinRepositoryProvider).getActiveTiffinPackages();
+                    
+                    TiffinPackage? matchingPkg;
+                    if (isCustomised) {
+                      matchingPkg = pkgs.firstWhere(
+                        (p) => p.name.toLowerCase().contains('custom') || p.name.toLowerCase().contains('premium'),
+                        orElse: () => pkgs.first,
+                      );
+                    } else {
+                      matchingPkg = pkgs.firstWhere(
+                        (p) => p.type == selectedCategory && !p.name.toLowerCase().contains('custom'),
+                        orElse: () => pkgs.first,
+                      );
+                    }
+
+                    await ref.read(subscriptionRepositoryProvider).adminCreateSubscription(
+                      userId: userId,
+                      tiffinPackageId: matchingPkg.id,
+                      type: isCustomised ? 'veg' : selectedCategory,
+                      startDate: startDate,
+                      endDate: endDate,
                     );
-                  },
-                ),
-                const SizedBox(height: 16),
-                const Text("Duration (Days):"),
-                TextFormField(
-                  initialValue: "30",
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(border: OutlineInputBorder()),
-                  onChanged: (val) {
-                    final d = int.tryParse(val) ?? 30;
-                    setS(() => endDate = startDate.add(Duration(days: d)));
-                  },
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  "End Date: ${endDate.toString().split(' ')[0]}",
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-            FilledButton(
-              onPressed: () async {
-                if (selectedPackageId == null) return;
-                final messenger = ScaffoldMessenger.of(context);
-                Navigator.pop(ctx);
-                try {
-                  final pkgs = await ref.read(tiffinRepositoryProvider).getActiveTiffinPackages();
-                  final pkg = pkgs.firstWhere((p) => p.id == selectedPackageId);
-                  await ref.read(subscriptionRepositoryProvider).adminCreateSubscription(
-                    userId: userId,
-                    tiffinPackageId: pkg.id,
-                    type: pkg.type,
-                    startDate: startDate,
-                    endDate: endDate,
-                  );
-                  messenger.showSnackBar(const SnackBar(content: Text("Subscription created!")));
-                  await _loadUsers();
-                } catch (e) {
-                  messenger.showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
-                }
-              },
-              child: const Text("Confirm & Start"),
-            ),
-          ],
-        ),
+                    messenger.showSnackBar(const SnackBar(content: Text("Subscription created!")));
+                    await _loadUsers();
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
+                  }
+                },
+                child: const Text("Confirm & Start"),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
